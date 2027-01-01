@@ -18,6 +18,12 @@ final class StubRunner: CommandRunner, @unchecked Sendable {
     var answers: [CommandResult] = []
 
     var calls: [Call] { lock.withLock { recorded } }
+    /// A client of this stub, as if docker were /usr/local/bin/docker.
+    var client: DockerCommandLine { client(settings: .defaults) }
+
+    func client(settings: Docker.Settings) -> DockerCommandLine {
+        DockerCommandLine(runner: self, locateDocker: { "/usr/local/bin/docker" }, settings: settings)
+    }
 
     func run(
         _ executable: String, _ arguments: [String], input: Data, timeout: TimeInterval, at directory: URL?
@@ -34,6 +40,16 @@ extension CommandRunner {
     /// Without input, in the app's own folder.
     func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws -> CommandResult {
         try await run(executable, arguments, input: Data(), timeout: timeout, at: nil)
+    }
+}
+
+extension CommandResult {
+    /// What a command that went well printed.
+    static func printed(_ text: String) -> CommandResult { CommandResult(exitCode: 0, stdout: Data(text.utf8)) }
+
+    /// What a command that failed wrote to standard error.
+    static func failed(_ errors: String, exitCode: Int32 = 1) -> CommandResult {
+        CommandResult(exitCode: exitCode, stderr: Data(errors.utf8))
     }
 }
 
