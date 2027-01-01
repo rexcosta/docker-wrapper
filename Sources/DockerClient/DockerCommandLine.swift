@@ -104,6 +104,55 @@ struct DockerCommandLine: Docker.Client {
         return Docker.LogLine.list(output: result.stdout, errors: result.stderr)
     }
 
+    // MARK: Images
+
+    func images() async throws(Docker.Error) -> [Docker.Image] {
+        // Docker 29 leaves out the images without a name by itself. Before it, docker lists them, unless it is told.
+        let ids = try await lines(["image", "ls", "--quiet", "--no-trunc", "--filter=dangling=false"])
+        // An image with two names is listed twice.
+        var seen: Set<String> = []
+        let answers = try await Self.decode([ImageAnswer].self, from: inspect("image", ids.filter { seen.insert($0).inserted }))
+        return answers.map { Docker.Image($0) }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
+    }
+
+    func image(_ image: String) async throws(Docker.Error) -> Docker.Image {
+        let answers = try await Self.decode([ImageAnswer].self, from: run(["image", "inspect", "--", image]))
+        guard let answer = answers.first else { throw .notFound("No such image: \(image)") }
+        return Docker.Image(answer)
+    }
+
+    func pull(_ image: String) async throws(Docker.Error) {
+        _ = try await run(["image", "pull", "--quiet", "--", image], timeout: settings.longTimeout)
+    }
+
+    func push(_ image: String) async throws(Docker.Error) {
+        _ = try await run(["image", "push", "--quiet", "--", image], timeout: settings.longTimeout)
+    }
+
+    @discardableResult
+    func build(at folder: URL, tag: String?, options: [String]) async throws(Docker.Error) -> String {
+        // docker writes the ID in this file. With `--quiet` it would print it, but leave out why a step failed.
+        let file = FileManager.default.temporaryDirectory.appending(path: "docker-wrapper-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let name = tag.map { ["--tag=\($0)"] } ?? []
+        let arguments = ["image", "build", "--iidfile=\(file.path(percentEncoded: false))"] + name + options + ["--", "."]
+        let result = try await attempt(arguments, timeout: settings.longTimeout, at: folder)
+        guard result.exitCode == 0 else {
+            // Without buildx, docker has an older builder. It writes the output of the steps to standard output.
+            throw Self.error(for: CommandResult(exitCode: result.exitCode, stderr: result.stdout + result.stderr))
+        }
+        guard let id = try? String(contentsOf: file, encoding: .utf8) else { throw .failed("docker gave no ID for the image") }
+        return id
+    }
+
+    func tag(_ image: String, as name: String) async throws(Docker.Error) {
+        _ = try await run(["image", "tag", "--", image, name])
+    }
+
+    func removeImage(_ image: String, force: Bool) async throws(Docker.Error) {
+        _ = try await run(["image", "rm"] + (force ? ["--force"] : []) + ["--", image])
+    }
+
     // MARK: Running docker
 
     func run(
