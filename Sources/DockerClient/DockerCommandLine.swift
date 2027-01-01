@@ -84,6 +84,18 @@ struct DockerCommandLine: Docker.Client {
         _ = try await run(["container", "rm"] + (force ? ["--force"] : []) + ["--", container])
     }
 
+    func execute(
+        _ command: [String], in container: String, input: Data, timeout: TimeInterval?
+    ) async throws(Docker.Error) -> Docker.Execution {
+        guard !command.isEmpty else { throw .failed("There is no command to run") }
+        let interactive = input.isEmpty ? [] : ["--interactive"]
+        let result = try await attempt(
+            ["container", "exec"] + interactive + ["--", container] + command, input: input, timeout: timeout
+        )
+        if let error = Self.errorBeforeExecution(of: result) { throw error }
+        return Docker.Execution(exitCode: Int(result.exitCode), output: result.stdout, errors: result.errors)
+    }
+
     // MARK: Running docker
 
     func run(
@@ -193,6 +205,21 @@ extension DockerCommandLine {
     /// well. Docker 24 also says how much it did.
     private static func endsWithAQuestion(_ output: Data) -> Bool {
         ["[y/N] ", "[y/N] Total reclaimed space: 0B\n"].contains { output.suffix($0.utf8.count) == Data($0.utf8) }
+    }
+
+    /// Why docker couldn't run a command in a container, or nil when the command ran. docker gives the command's exit code
+    /// as its own, so only its words tell a command that failed from one that never ran.
+    static func errorBeforeExecution(of result: CommandResult) -> Docker.Error? {
+        // There is no such program in the container (127), or it can't be started (126). This goes to standard output.
+        if [126, 127].contains(result.exitCode), result.stdout.starts(with: Data("OCI runtime exec failed: ".utf8)) {
+            return error(for: CommandResult(exitCode: result.exitCode, stderr: result.stdout))
+        }
+        let starts = [
+            "Error response from daemon: ", "Cannot connect to the Docker daemon", "failed to connect to the docker API",
+            "error during connect: ",
+        ]
+        let isDockers = result.exitCode == 1 && result.stdout.isEmpty && starts.contains { result.errors.hasPrefix($0) }
+        return isDockers ? error(for: result) : nil
     }
 
     /// The line that says what went wrong, without what docker puts before it.

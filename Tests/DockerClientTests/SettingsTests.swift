@@ -23,8 +23,9 @@ import Testing
         try await client.stop("web")                                          // 2
         try await client.restart("web")                                       // 2
         try await client.remove("web")                                        // 1
+        _ = try await client.execute(["true"], in: "web")                     // 1
         _ = try await client.run(["volume", "ls"])                            // 1
-        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1])
+        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1])
     }
 
     @Test func aCallHasItsOwnTimeLimitOrTheOneOfTheSettings() async throws {
@@ -35,11 +36,13 @@ import Testing
         _ = try await client.run(["compose", "ps"], at: folder)
         _ = try await client.run(["system", "df"], timeout: 60)
         _ = try await client.run(["load"], input: Data("x".utf8))
+        _ = try await client.execute(["make", "test"], in: "web", timeout: 900)
         #expect(runner.calls == [
             .init(arguments: ["compose", "up", "--detach"], timeout: 900, directory: folder),
             .init(arguments: ["compose", "ps"], timeout: 5, directory: folder),
             .init(arguments: ["system", "df"], timeout: 60),
             .init(arguments: ["load"], input: Data("x".utf8), timeout: 5),
+            .init(arguments: ["container", "exec", "--", "web", "make", "test"], timeout: 900),
         ])
     }
 

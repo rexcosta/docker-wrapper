@@ -40,6 +40,14 @@ extension Docker {
         /// Removes a container with the files in it. Its volumes stay. One that runs throws `inUse`, unless `force`
         /// ends it first. With `force`, one that is already gone is no error.
         func remove(_ container: String, force: Bool) async throws(Error)
+        /// Runs a command in a container that runs. The exit code of the command is part of the answer: only a command
+        /// that couldn't be started throws. The arguments go to it one by one, without a shell.
+        ///
+        /// `input` is what the command can read, up to 2 GB. `timeout` is the limit of this call; nil is the settings'
+        /// `timeout`. A call that is cancelled or takes too long stops waiting, but the command in the container goes on.
+        func execute(
+            _ command: [String], in container: String, input: Data, timeout: TimeInterval?
+        ) async throws(Error) -> Execution
 
         /// Runs any other docker command, and gives what it printed. When docker fails, it throws, as the other calls do.
         ///
@@ -62,6 +70,23 @@ extension Docker.Client {
     /// Removes a container that doesn't run, with the files in it. Its volumes stay.
     public func remove(_ container: String) async throws(Docker.Error) {
         try await remove(container, force: false)
+    }
+
+    /// Runs a command in a container that runs, without input.
+    public func execute(_ command: [String], in container: String) async throws(Docker.Error) -> Docker.Execution {
+        try await execute(command, in: container, input: Data(), timeout: nil)
+    }
+
+    /// Runs a command in a container that runs. It can read `input`.
+    public func execute(_ command: [String], in container: String, input: Data) async throws(Docker.Error) -> Docker.Execution {
+        try await execute(command, in: container, input: input, timeout: nil)
+    }
+
+    /// Runs a command in a container that runs, without input and with a time limit of its own.
+    public func execute(
+        _ command: [String], in container: String, timeout: TimeInterval
+    ) async throws(Docker.Error) -> Docker.Execution {
+        try await execute(command, in: container, input: Data(), timeout: timeout)
     }
 
     /// Runs any other docker command, without input.

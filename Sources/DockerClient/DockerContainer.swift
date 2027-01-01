@@ -87,6 +87,22 @@ extension Docker {
             self.transport = transport
         }
     }
+
+    /// What a command in a container gave.
+    public struct Execution: Sendable, Hashable {
+        /// The exit code of the command: 0 when all went well.
+        public let exitCode: Int
+        /// What it wrote to standard output.
+        public let output: Data
+        /// What it wrote to standard error.
+        public let errors: String
+
+        public init(exitCode: Int, output: Data, errors: String) {
+            self.exitCode = exitCode
+            self.output = output
+            self.errors = errors
+        }
+    }
 }
 
 /// What `docker container inspect` says about a container. The rest of its answer is left out.
