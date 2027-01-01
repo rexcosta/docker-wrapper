@@ -147,16 +147,18 @@ A method added to the protocol later will come with a default that throws `Docke
 
 ## Use it in a project
 
-Put the package next to yours, and add it to your `Package.swift`:
+Add the package to your `Package.swift`:
 
 ```swift
-dependencies: [.package(path: "../docker-wrapper")],
+dependencies: [.package(url: "https://github.com/rexcosta/docker-wrapper", branch: "main")],
 targets: [
     .target(name: "YourTarget", dependencies: [.product(name: "DockerClient", package: "docker-wrapper")]),
 ]
 ```
 
-In an Xcode project, use **File > Add Package Dependencies… > Add Local…**. Once the package has a repository of its own, its address takes the place of the path, as in `.package(url: "https://…/docker-wrapper", from: "1.0.0")`.
+The package has no tagged version yet, so this follows `main`. When a version is tagged, use `from: "<version>"` in place of `branch: "main"`.
+
+In an Xcode project, use **File > Add Package Dependencies…** and enter the same address.
 
 ## Tests
 
