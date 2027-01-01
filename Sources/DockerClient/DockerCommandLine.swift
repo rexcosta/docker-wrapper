@@ -1,0 +1,145 @@
+import Foundation
+
+/// Runs the docker on this Mac.
+struct DockerCommandLine: Docker.Client {
+    /// docker prints no hints ("What's next") beside its answers.
+    static let environment = ["DOCKER_CLI_HINTS": "false", "DOCKER_CLI_HOOKS": "false"]
+
+    /// The docker on this Mac, or the one that the settings name.
+    static func live(settings: Docker.Settings) -> DockerCommandLine {
+        let path = (settings.environment ?? ProcessInfo.processInfo.environment)["PATH"]
+        var environment = environment
+        environment["PATH"] = DockerLocator.searchPath(path, chosen: settings.executable)
+        let runner = ProcessRunner(environment: settings.environment, adding: environment, usesTerminal: settings.usesTerminal)
+        return DockerCommandLine(
+            runner: runner, locateDocker: { DockerLocator.find(chosen: settings.executable) }, settings: settings
+        )
+    }
+
+    let runner: any CommandRunner
+    private let locateDocker: @Sendable () -> String?
+    /// Which engine docker talks to, and how long each command may take.
+    let settings: Docker.Settings
+
+    init(
+        runner: any CommandRunner, locateDocker: @escaping @Sendable () -> String?, settings: Docker.Settings = .defaults
+    ) {
+        self.runner = runner
+        self.locateDocker = locateDocker
+        self.settings = settings
+    }
+
+    var isInstalled: Bool { locateDocker() != nil }
+
+    func engine() async throws(Docker.Error) -> Docker.Engine {
+        // Not `docker info`: it takes longer, and before Docker 28 it doesn't fail without an engine.
+        try await Docker.Engine(Self.decode(EngineAnswer.self, from: run(["version", "--format", "{{json .Server}}"])))
+    }
+
+    // MARK: Running docker
+
+    func run(
+        _ arguments: [String], input: Data, timeout: TimeInterval?, at directory: URL?
+    ) async throws(Docker.Error) -> Data {
+        let result = try await attempt(arguments, input: input, timeout: timeout, at: directory)
+        guard result.exitCode == 0 else { throw Self.error(for: result) }
+        if input.isEmpty, Self.endsWithAQuestion(result.stdout) { throw .needsTerminal }
+        return result.stdout
+    }
+
+    /// Runs `docker <arguments>`, whatever its exit code. Without a `timeout`, it uses the settings' `timeout`.
+    private func attempt(
+        _ arguments: [String], input: Data = Data(), timeout: TimeInterval? = nil, at directory: URL? = nil
+    ) async throws(Docker.Error) -> CommandResult {
+        guard let docker = locateDocker() else { throw .dockerMissing }
+        let context = settings.context.map { ["--context=\($0)"] } ?? []
+        do {
+            return try await runner.run(
+                docker, context + arguments, input: input, timeout: timeout ?? settings.timeout, at: directory
+            )
+        } catch CommandError.timedOut {
+            throw .timedOut
+        } catch is CancellationError {
+            throw .cancelled
+        } catch {
+            throw .failed(error.localizedDescription, underlying: error)
+        }
+    }
+
+    private static func decode<Answer: Decodable>(_ type: Answer.Type, from json: Data) throws(Docker.Error) -> Answer {
+        do {
+            return try JSONDecoder().decode(type, from: json)
+        } catch {
+            throw .failed("docker's answer can't be read", underlying: error)
+        }
+    }
+}
+
+// MARK: Failures
+
+extension DockerCommandLine {
+    /// What a failed docker command means, from its words. docker speaks English only. Where there are several phrases for
+    /// one thing, they are from different versions of it, from 24 to 29.
+    static func error(for result: CommandResult) -> Docker.Error {
+        let words = words(in: result.errors) ?? "docker exited with code \(result.exitCode)"
+        let failed = Docker.Error.failed(words, underlying: Docker.CommandFailure(exitCode: Int(result.exitCode), errors: result.errors))
+        // Only the line about the failure counts. The others can be any text, such as the output of a build.
+        func says(_ phrases: String...) -> Bool { phrases.contains { words.contains($0) } }
+
+        // This line has the command of the step, which can be any text too.
+        if isAboutAStep(words) { return failed }
+        // The last one is what Docker Desktop answers while its engine starts.
+        if says(
+            "Cannot connect to the Docker daemon", "failed to connect to the docker API",
+            "check if the server supports the requested API version"
+        ) { return .engineNotRunning }
+        // Before "not found": a registry says both of an image that it doesn't want to talk about.
+        if says(
+            "repository does not exist or may require", "requested access to the resource is denied", "no basic auth credentials",
+            "unauthorized: ", "401 Unauthorized"
+        ) { return .authenticationFailed }
+        if says("is already in use by container") { return .nameTaken }
+        if says("port is already allocated", "address already in use") { return .portTaken }
+        if says(
+            "before removing or force remove", "before attempting removal or force remove", "must be unpaused first",
+            "conflict: unable to", "volume is in use", "has active endpoints"
+        ) { return .inUse(words) }
+        if says(
+            "No such container", "No such image", "No such object", "no such object", "no such volume", "manifest unknown",
+            "tag does not exist", "does not exist locally"
+        ) { return .notFound(words) }
+        // "network x not found", with or without a period, and what Docker 29 says of an image that the registry doesn't
+        // have.
+        let isNotFound = words.trimmingCharacters(in: .punctuationCharacters).hasSuffix("not found")
+        if isNotFound, says("network ", "failed to resolve reference") { return .notFound(words) }
+        if says(" is not running") { return .containerNotRunning }
+        if says("not a TTY", "stdin is not a terminal", "interactive login from a non") { return .needsTerminal }
+        return failed
+    }
+
+    /// Whether a line says that a step of a build failed. The second phrase is from the older builder.
+    private static func isAboutAStep(_ line: String) -> Bool {
+        line.contains("did not complete successfully: exit code") || line.contains("returned a non-zero code")
+    }
+
+    /// Whether docker asked something and got no answer. `docker container prune` does nothing then, and says that all went
+    /// well. Docker 24 also says how much it did.
+    private static func endsWithAQuestion(_ output: Data) -> Bool {
+        ["[y/N] ", "[y/N] Total reclaimed space: 0B\n"].contains { output.suffix($0.utf8.count) == Data($0.utf8) }
+    }
+
+    /// The line that says what went wrong, without what docker puts before it.
+    private static func words(in errors: String) -> String? {
+        let lines = errors.replacing(/\u{1B}\[[0-9;]*m/, with: "").split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            // What docker adds for a person at a terminal.
+            .filter { line in !line.isEmpty && !["Run 'docker", "See 'docker", "Usage:"].contains { line.hasPrefix($0) } }
+        // docker marks its errors. Without a mark, what counts is at the end, after warnings and progress. A step of a build
+        // comes first: its output can have such marks too.
+        let marks = ["docker: ", "Error response from daemon: ", "ERROR: ", "Error: ", "error: "]
+        let marked = lines.first { line in marks.contains { line.hasPrefix($0) } }
+        guard var words = lines.last(where: isAboutAStep) ?? marked ?? lines.last else { return nil }
+        while let mark = marks.first(where: words.hasPrefix) { words.removeFirst(mark.count) }
+        return words
+    }
+}
