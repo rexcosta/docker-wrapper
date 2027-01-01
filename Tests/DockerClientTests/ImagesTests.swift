@@ -46,6 +46,41 @@ import Testing
             ["image", "rm", "--force", "--", "shop:1"],
         ])
     }
+
+    /// With a program in the place of docker, which writes the ID where it is told to.
+    @Test func aBuildRunsInItsFolderAndGivesTheID() async throws {
+        let folder = try TemporaryFolder(), tools = try TemporaryFolder()
+        let docker = try tools.writeProgram("docker", """
+            #!/bin/sh
+            printf 'sha256:f00d' > "${3#--iidfile=}"
+            { pwd -P; shift 3; echo "$@"; } > "$(dirname "$0")/call"
+            """)
+        let client = Docker.client(settings: Docker.Settings(executable: docker))
+        #expect(try await client.build(at: folder.url, tag: "shop:1") == "sha256:f00d")
+        func call() throws -> [Substring] { try String(contentsOf: tools.url.appending(path: "call"), encoding: .utf8).split(separator: "\n") }
+        #expect(try call()[0].hasSuffix(folder.url.lastPathComponent))
+        #expect(try call()[1] == "--tag=shop:1 -- .")
+        #expect(try await client.build(at: folder.url, tag: nil, options: ["--target", "test"]) == "sha256:f00d")
+        #expect(try call()[1] == "--target test -- .")
+        // Nothing stays in the temporary folder.
+        let left = try FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory()).filter { $0.hasPrefix("docker-wrapper-") }
+        #expect(!left.contains { file in (try? String(contentsOfFile: NSTemporaryDirectory() + "/" + file, encoding: .utf8)) == "sha256:f00d" })
+    }
+
+    /// The older builder writes the output of the steps to standard output, and BuildKit writes all to standard error.
+    @Test func aBuildThatFailsHasBothOutputsUnderneath() async throws {
+        let runner = StubRunner()
+        runner.answers = [CommandResult(
+            exitCode: 4, stdout: Data("Step 2/2 : RUN make\nmake: no rule\n".utf8),
+            stderr: Data("DEPRECATED: The legacy builder is deprecated.\nThe command '/bin/sh -c make' returned a non-zero code: 4\n".utf8)
+        )]
+        let error = await #expect(throws: Docker.Error.self) { try await runner.client.build(at: URL(filePath: "/tmp"), tag: "shop:1") }
+        #expect(error == .failed("The command '/bin/sh -c make' returned a non-zero code: 4"))
+        guard case .failed(_, let underlying) = error else { return }
+        let failure = try #require(underlying as? Docker.CommandFailure)
+        #expect(failure.exitCode == 4)
+        #expect(failure.errors.hasPrefix("Step 2/2 : RUN make\nmake: no rule\n"))
+    }
 }
 
 @Suite struct RunTests {

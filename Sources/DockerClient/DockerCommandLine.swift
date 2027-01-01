@@ -129,6 +129,22 @@ struct DockerCommandLine: Docker.Client {
         _ = try await run(["image", "push", "--quiet", "--", image], timeout: settings.longTimeout)
     }
 
+    @discardableResult
+    func build(at folder: URL, tag: String?, options: [String]) async throws(Docker.Error) -> String {
+        // docker writes the ID in this file. With `--quiet` it would print it, but leave out why a step failed.
+        let file = FileManager.default.temporaryDirectory.appending(path: "docker-wrapper-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let name = tag.map { ["--tag=\($0)"] } ?? []
+        let arguments = ["image", "build", "--iidfile=\(file.path(percentEncoded: false))"] + name + options + ["--", "."]
+        let result = try await attempt(arguments, timeout: settings.longTimeout, at: folder)
+        guard result.exitCode == 0 else {
+            // Without buildx, docker has an older builder. It writes the output of the steps to standard output.
+            throw Self.error(for: CommandResult(exitCode: result.exitCode, stderr: result.stdout + result.stderr))
+        }
+        guard let id = try? String(contentsOf: file, encoding: .utf8) else { throw .failed("docker gave no ID for the image") }
+        return id
+    }
+
     func tag(_ image: String, as name: String) async throws(Docker.Error) {
         _ = try await run(["image", "tag", "--", image, name])
     }

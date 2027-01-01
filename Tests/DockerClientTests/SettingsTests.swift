@@ -29,10 +29,11 @@ import Testing
         _ = try? await client.image("busybox")                                // 1
         try await client.pull("busybox")                                      // 2
         try await client.push("busybox")                                      // 2
+        _ = try? await client.build(at: URL(filePath: "/tmp"), tag: "app")    // 2
         try await client.tag("busybox", as: "app")                            // 1
         try await client.removeImage("app")                                   // 1
         _ = try await client.run(["volume", "ls"])                            // 1
-        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1])
+        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1])
     }
 
     @Test func aCallHasItsOwnTimeLimitOrTheOneOfTheSettings() async throws {

@@ -59,6 +59,12 @@ extension Docker {
         func pull(_ image: String) async throws(Error)
         /// Sends an image to the registry in its name: "ghcr.io/ann/app:1" goes to ghcr.io. `tag` gives it such a name.
         func push(_ image: String) async throws(Error)
+        /// Builds the Dockerfile of a folder, and gives the ID of the image. `tag` is a name for it, such as "app:1".
+        /// `options` go to `docker build` as they are, such as `["--target", "test"]`: paths in them start at the folder.
+        ///
+        /// When a step fails, it throws `failed`. The error underneath, a `CommandFailure`, has the output of the steps.
+        @discardableResult
+        func build(at folder: URL, tag: String?, options: [String]) async throws(Error) -> String
         /// Gives an image one more name.
         func tag(_ image: String, as name: String) async throws(Error)
         /// Removes a name of an image and, with its last name, the image. One that a container uses throws `inUse`.
@@ -107,6 +113,12 @@ extension Docker.Client {
     /// The 100 newest lines that a container printed, the oldest of them first.
     public func logs(of container: String) async throws(Docker.Error) -> [Docker.LogLine] {
         try await logs(of: container, limit: 100)
+    }
+
+    /// Builds the Dockerfile of a folder into an image of this name, and gives its ID.
+    @discardableResult
+    public func build(at folder: URL, tag: String) async throws(Docker.Error) -> String {
+        try await build(at: folder, tag: tag, options: [])
     }
 
     /// Removes a name of an image and, with its last name, the image.
