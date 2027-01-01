@@ -11,6 +11,24 @@ import Testing
         #expect(defaults.context == nil)
     }
 
+    @Test func quickCommandsGetTheTimeoutAndSlowOnesTheLongTimeout() async throws {
+        let runner = StubRunner()
+        runner.answer = { .printed("abc\n") }
+        let client = runner.client(settings: Docker.Settings(timeout: 1, longTimeout: 2))
+        _ = try? await client.engine()                                        // 1
+        _ = try? await client.containers()                                    // list 1, inspect 1
+        _ = try? await client.container("web")                                // 1
+        try await client.launch(Docker.NewContainer(image: "busybox"))        // create 2, start 2
+        try await client.start("web")                                         // 1
+        try await client.stop("web")                                          // 2
+        try await client.restart("web")                                       // 2
+        try await client.remove("web")                                        // 1
+        _ = try await client.execute(["true"], in: "web")                     // 1
+        _ = try await client.logs(of: "web")                                  // 1
+        _ = try await client.run(["volume", "ls"])                            // 1
+        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1])
+    }
+
     @Test func aCallHasItsOwnTimeLimitOrTheOneOfTheSettings() async throws {
         let runner = StubRunner()
         let client = runner.client(settings: Docker.Settings(timeout: 5))
@@ -19,12 +37,23 @@ import Testing
         _ = try await client.run(["compose", "ps"], at: folder)
         _ = try await client.run(["system", "df"], timeout: 60)
         _ = try await client.run(["load"], input: Data("x".utf8))
+        _ = try await client.execute(["make", "test"], in: "web", timeout: 900)
         #expect(runner.calls == [
             .init(arguments: ["compose", "up", "--detach"], timeout: 900, directory: folder),
             .init(arguments: ["compose", "ps"], timeout: 5, directory: folder),
             .init(arguments: ["system", "df"], timeout: 60),
             .init(arguments: ["load"], input: Data("x".utf8), timeout: 5),
+            .init(arguments: ["container", "exec", "--", "web", "make", "test"], timeout: 900),
         ])
+    }
+
+    /// Before the command, where docker takes it for each of them.
+    @Test func eachCommandNamesTheContext() async throws {
+        let runner = StubRunner()
+        let client = runner.client(settings: Docker.Settings(context: "orbstack"))
+        try await client.start("web")
+        _ = try await client.run(["volume", "ls"])
+        #expect(runner.calls.map(\.arguments) == [["--context=orbstack", "container", "start", "--", "web"], ["--context=orbstack", "volume", "ls"]])
     }
 
     @Test func theClientKeepsItsSettings() throws {
@@ -37,6 +66,14 @@ import Testing
     func theLiveClientGivesItsChoiceToEachCommand(usesTerminal: Bool) throws {
         let client = try #require(Docker.client(settings: Docker.Settings(usesTerminal: usesTerminal)) as? DockerCommandLine)
         #expect(try #require(client.runner as? ProcessRunner).usesTerminal == usesTerminal)
+    }
+
+    @Test func aMacWithoutDockerHasNone() async {
+        let runner = StubRunner()
+        let client = DockerCommandLine(runner: runner, locateDocker: { nil })
+        #expect(!client.isInstalled)
+        await #expect(throws: Docker.Error.dockerMissing) { try await client.containers() }
+        #expect(runner.calls.isEmpty)
     }
 
     @Test func aChosenDockerCountsAsSoonAsItIsThere() async throws {

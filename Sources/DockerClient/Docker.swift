@@ -12,12 +12,45 @@ public enum Docker {
 
 extension Docker {
     // Inside `extension Docker`, `Error` is `Docker.Error`.
-    /// What can be done with docker.
+    /// What can be done with containers. Each is given by its name or by its ID.
     public protocol Client: Sendable {
         /// Whether docker is on this Mac. Looks at the disk only: the engine can still be off, which `engine` tells.
         var isInstalled: Bool { get }
         /// The engine that docker talks to. Throws `engineNotRunning` when none answers.
         func engine() async throws(Error) -> Engine
+
+        /// The containers, the newest first: the ones that run or are paused and, with `includingStopped`, all of them.
+        func containers(includingStopped: Bool) async throws(Error) -> [Container]
+        /// Throws `notFound` when there is no such container.
+        func container(_ container: String) async throws(Error) -> Container
+        /// Makes a container and starts it, as `docker run --detach` does, and gives its ID. An image that isn't there
+        /// is pulled first, so it may take up to the settings' `longTimeout`, 10 minutes by default.
+        ///
+        /// It returns when the container has started, which is before the program in it is ready. A container that can't
+        /// be started, such as when its port is taken, is removed again. `docker run` would leave it, and the next try
+        /// would find its name taken.
+        @discardableResult
+        func launch(_ container: NewContainer) async throws(Error) -> String
+        func start(_ container: String) async throws(Error)
+        /// Asks the container to stop. Docker ends it when it still runs 10 seconds later, or after another time that the
+        /// container was made with. So this may take up to the settings' `longTimeout`, 10 minutes by default.
+        func stop(_ container: String) async throws(Error)
+        /// Stops the container, as `stop` does, and starts it.
+        func restart(_ container: String) async throws(Error)
+        /// Removes a container with the files in it. Its volumes stay. One that runs throws `inUse`, unless `force`
+        /// ends it first. With `force`, one that is already gone is no error.
+        func remove(_ container: String, force: Bool) async throws(Error)
+        /// Runs a command in a container that runs. The exit code of the command is part of the answer: only a command
+        /// that couldn't be started throws. The arguments go to it one by one, without a shell.
+        ///
+        /// `input` is what the command can read, up to 2 GB. `timeout` is the limit of this call; nil is the settings'
+        /// `timeout`. A call that is cancelled or takes too long stops waiting, but the command in the container goes on.
+        func execute(
+            _ command: [String], in container: String, input: Data, timeout: TimeInterval?
+        ) async throws(Error) -> Execution
+        /// The newest lines that a container printed, up to `limit`, the oldest of them first. A `limit` of `Int.max`
+        /// reads every line, and 0 or less none.
+        func logs(of container: String, limit: Int) async throws(Error) -> [LogLine]
 
         /// Runs any other docker command, and gives what it printed. When docker fails, it throws, as the other calls do.
         ///
@@ -29,9 +62,41 @@ extension Docker {
     }
 }
 
-// The short forms: no input, and the settings' timeout. A requirement can't have default arguments,
+// The short forms: no force, 100 lines, no input, and the settings' timeout. A requirement can't have default arguments,
 // and an extension method with a requirement's full signature would become its default implementation, and call itself.
 extension Docker.Client {
+    /// The containers that run or are paused, the newest first.
+    public func containers() async throws(Docker.Error) -> [Docker.Container] {
+        try await containers(includingStopped: false)
+    }
+
+    /// Removes a container that doesn't run, with the files in it. Its volumes stay.
+    public func remove(_ container: String) async throws(Docker.Error) {
+        try await remove(container, force: false)
+    }
+
+    /// Runs a command in a container that runs, without input.
+    public func execute(_ command: [String], in container: String) async throws(Docker.Error) -> Docker.Execution {
+        try await execute(command, in: container, input: Data(), timeout: nil)
+    }
+
+    /// Runs a command in a container that runs. It can read `input`.
+    public func execute(_ command: [String], in container: String, input: Data) async throws(Docker.Error) -> Docker.Execution {
+        try await execute(command, in: container, input: input, timeout: nil)
+    }
+
+    /// Runs a command in a container that runs, without input and with a time limit of its own.
+    public func execute(
+        _ command: [String], in container: String, timeout: TimeInterval
+    ) async throws(Docker.Error) -> Docker.Execution {
+        try await execute(command, in: container, input: Data(), timeout: timeout)
+    }
+
+    /// The 100 newest lines that a container printed, the oldest of them first.
+    public func logs(of container: String) async throws(Docker.Error) -> [Docker.LogLine] {
+        try await logs(of: container, limit: 100)
+    }
+
     /// Runs any other docker command, without input.
     public func run(_ arguments: [String]) async throws(Docker.Error) -> Data {
         try await run(arguments, input: Data(), timeout: nil, at: nil)

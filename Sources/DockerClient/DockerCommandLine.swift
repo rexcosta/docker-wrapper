@@ -36,6 +36,74 @@ struct DockerCommandLine: Docker.Client {
         try await Docker.Engine(Self.decode(EngineAnswer.self, from: run(["version", "--format", "{{json .Server}}"])))
     }
 
+    // MARK: Containers
+
+    func containers(includingStopped: Bool) async throws(Docker.Error) -> [Docker.Container] {
+        // Only the IDs come from `ls`: its other columns are for people. There, the label "a" with the value "1,b=2" looks
+        // the same as two labels.
+        let all = includingStopped ? ["--all"] : []
+        let ids = try await lines(["container", "ls", "--quiet", "--no-trunc"] + all)
+        return try await Self.decode([ContainerAnswer].self, from: inspect("container", ids)).map { Docker.Container($0) }
+    }
+
+    func container(_ container: String) async throws(Docker.Error) -> Docker.Container {
+        let answers = try await Self.decode([ContainerAnswer].self, from: run(["container", "inspect", "--", container]))
+        guard let answer = answers.first else { throw .notFound("No such container: \(container)") }
+        return Docker.Container(answer)
+    }
+
+    @discardableResult
+    func launch(_ container: Docker.NewContainer) async throws(Docker.Error) -> String {
+        // In two steps, and not with `docker run`: it leaves a container that it couldn't start.
+        guard let id = try await lines(["container", "create"] + container.arguments, timeout: settings.longTimeout).last else {
+            throw .failed("docker gave no ID for the container")
+        }
+        do {
+            _ = try await run(["container", "start", "--", id], timeout: settings.longTimeout)
+        } catch {
+            // In a task of its own, because this one can be cancelled. The volumes without a name are the container's own.
+            await Task { _ = try? await run(["container", "rm", "--force", "--volumes", "--", id]) }.value
+            throw error
+        }
+        return id
+    }
+
+    func start(_ container: String) async throws(Docker.Error) {
+        _ = try await run(["container", "start", "--", container])
+    }
+
+    func stop(_ container: String) async throws(Docker.Error) {
+        _ = try await run(["container", "stop", "--", container], timeout: settings.longTimeout)
+    }
+
+    func restart(_ container: String) async throws(Docker.Error) {
+        _ = try await run(["container", "restart", "--", container], timeout: settings.longTimeout)
+    }
+
+    func remove(_ container: String, force: Bool) async throws(Docker.Error) {
+        _ = try await run(["container", "rm"] + (force ? ["--force"] : []) + ["--", container])
+    }
+
+    func execute(
+        _ command: [String], in container: String, input: Data, timeout: TimeInterval?
+    ) async throws(Docker.Error) -> Docker.Execution {
+        guard !command.isEmpty else { throw .failed("There is no command to run") }
+        let interactive = input.isEmpty ? [] : ["--interactive"]
+        let result = try await attempt(
+            ["container", "exec"] + interactive + ["--", container] + command, input: input, timeout: timeout
+        )
+        if let error = Self.errorBeforeExecution(of: result) { throw error }
+        return Docker.Execution(exitCode: Int(result.exitCode), output: result.stdout, errors: result.errors)
+    }
+
+    func logs(of container: String, limit: Int) async throws(Docker.Error) -> [Docker.LogLine] {
+        // For docker, a negative number is every line.
+        let tail = limit == .max ? "all" : "\(max(limit, 0))"
+        let result = try await attempt(["container", "logs", "--timestamps", "--tail=\(tail)", "--", container])
+        guard result.exitCode == 0 else { throw Self.error(for: result) }
+        return Docker.LogLine.list(output: result.stdout, errors: result.stderr)
+    }
+
     // MARK: Running docker
 
     func run(
@@ -64,6 +132,25 @@ struct DockerCommandLine: Docker.Client {
         } catch {
             throw .failed(error.localizedDescription, underlying: error)
         }
+    }
+
+    /// The lines that a command printed, such as IDs.
+    private func lines(_ arguments: [String], timeout: TimeInterval? = nil) async throws(Docker.Error) -> [String] {
+        let output = try await run(arguments, input: Data(), timeout: timeout, at: nil)
+        return String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// All about these containers or images, as JSON. One that was removed since it was listed is left out.
+    private func inspect(_ kind: String, _ ids: [String]) async throws(Docker.Error) -> Data {
+        // Without an ID, `inspect` is an error.
+        guard !ids.isEmpty else { return Data("[]".utf8) }
+        let result = try await attempt([kind, "inspect", "--"] + ids)
+        let errors = result.errors.split(whereSeparator: \.isNewline)
+        // docker prints what it found, fails, and has a line for each one that is gone.
+        guard result.exitCode == 0 || !errors.isEmpty && errors.allSatisfy({ $0.contains("No such \(kind)") }) else {
+            throw Self.error(for: result)
+        }
+        return result.stdout
     }
 
     private static func decode<Answer: Decodable>(_ type: Answer.Type, from json: Data) throws(Docker.Error) -> Answer {
@@ -126,6 +213,21 @@ extension DockerCommandLine {
     /// well. Docker 24 also says how much it did.
     private static func endsWithAQuestion(_ output: Data) -> Bool {
         ["[y/N] ", "[y/N] Total reclaimed space: 0B\n"].contains { output.suffix($0.utf8.count) == Data($0.utf8) }
+    }
+
+    /// Why docker couldn't run a command in a container, or nil when the command ran. docker gives the command's exit code
+    /// as its own, so only its words tell a command that failed from one that never ran.
+    static func errorBeforeExecution(of result: CommandResult) -> Docker.Error? {
+        // There is no such program in the container (127), or it can't be started (126). This goes to standard output.
+        if [126, 127].contains(result.exitCode), result.stdout.starts(with: Data("OCI runtime exec failed: ".utf8)) {
+            return error(for: CommandResult(exitCode: result.exitCode, stderr: result.stdout))
+        }
+        let starts = [
+            "Error response from daemon: ", "Cannot connect to the Docker daemon", "failed to connect to the docker API",
+            "error during connect: ",
+        ]
+        let isDockers = result.exitCode == 1 && result.stdout.isEmpty && starts.contains { result.errors.hasPrefix($0) }
+        return isDockers ? error(for: result) : nil
     }
 
     /// The line that says what went wrong, without what docker puts before it.
