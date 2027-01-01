@@ -1,0 +1,65 @@
+import Foundation
+@testable import DockerClient
+
+/// Answers commands in turn, then with `answer`, and records each command it was asked to run.
+final class StubRunner: CommandRunner, @unchecked Sendable {
+    struct Call: Equatable {
+        var executable = "/usr/local/bin/docker"
+        var arguments: [String]
+        var input = Data()
+        var timeout: TimeInterval = 30
+        var directory: URL?
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Call] = []
+    var answer: @Sendable () throws -> CommandResult = { CommandResult(exitCode: 0) }
+    /// Answers in turn, one per command, before `answer` answers the rest.
+    var answers: [CommandResult] = []
+
+    var calls: [Call] { lock.withLock { recorded } }
+
+    func run(
+        _ executable: String, _ arguments: [String], input: Data, timeout: TimeInterval, at directory: URL?
+    ) async throws -> CommandResult {
+        let queued = lock.withLock {
+            recorded.append(Call(executable: executable, arguments: arguments, input: input, timeout: timeout, directory: directory))
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
+        return try queued ?? answer()
+    }
+}
+
+extension CommandRunner {
+    /// Without input, in the app's own folder.
+    func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws -> CommandResult {
+        try await run(executable, arguments, input: Data(), timeout: timeout, at: nil)
+    }
+}
+
+/// A folder that is deleted with this object.
+final class TemporaryFolder: Sendable {
+    let url: URL
+
+    init(in parent: URL = URL(filePath: NSTemporaryDirectory())) throws {
+        url = parent.appending(path: "docker-wrapper-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: url) }
+
+    @discardableResult
+    func write(_ name: String, _ text: String) throws -> URL {
+        let file = url.appending(path: name)
+        try Data(text.utf8).write(to: file)
+        return file
+    }
+
+    /// Writes a script that can be run, such as a docker that isn't docker.
+    @discardableResult
+    func writeProgram(_ name: String, _ text: String) throws -> URL {
+        let program = try write(name, text)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path(percentEncoded: false))
+        return program
+    }
+}
