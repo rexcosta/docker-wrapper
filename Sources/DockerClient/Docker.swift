@@ -12,7 +12,7 @@ public enum Docker {
 
 extension Docker {
     // Inside `extension Docker`, `Error` is `Docker.Error`.
-    /// What can be done with containers. Each is given by its name or by its ID.
+    /// What can be done with containers and images. Both are given by their name or by their ID.
     public protocol Client: Sendable {
         /// Whether docker is on this Mac. Looks at the disk only: the engine can still be off, which `engine` tells.
         var isInstalled: Bool { get }
@@ -51,6 +51,18 @@ extension Docker {
         /// The newest lines that a container printed, up to `limit`, the oldest of them first. A `limit` of `Int.max`
         /// reads every line, and 0 or less none.
         func logs(of container: String, limit: Int) async throws(Error) -> [LogLine]
+
+        /// The images that have a name, the newest first.
+        func images() async throws(Error) -> [Image]
+        /// Throws `notFound` when there is no such image. It doesn't ask a registry.
+        func image(_ image: String) async throws(Error) -> Image
+        func pull(_ image: String) async throws(Error)
+        /// Sends an image to the registry in its name: "ghcr.io/ann/app:1" goes to ghcr.io. `tag` gives it such a name.
+        func push(_ image: String) async throws(Error)
+        /// Gives an image one more name.
+        func tag(_ image: String, as name: String) async throws(Error)
+        /// Removes a name of an image and, with its last name, the image. One that a container uses throws `inUse`.
+        func removeImage(_ image: String, force: Bool) async throws(Error)
 
         /// Runs any other docker command, and gives what it printed. When docker fails, it throws, as the other calls do.
         ///
@@ -95,6 +107,11 @@ extension Docker.Client {
     /// The 100 newest lines that a container printed, the oldest of them first.
     public func logs(of container: String) async throws(Docker.Error) -> [Docker.LogLine] {
         try await logs(of: container, limit: 100)
+    }
+
+    /// Removes a name of an image and, with its last name, the image.
+    public func removeImage(_ image: String) async throws(Docker.Error) {
+        try await removeImage(image, force: false)
     }
 
     /// Runs any other docker command, without input.

@@ -104,6 +104,39 @@ struct DockerCommandLine: Docker.Client {
         return Docker.LogLine.list(output: result.stdout, errors: result.stderr)
     }
 
+    // MARK: Images
+
+    func images() async throws(Docker.Error) -> [Docker.Image] {
+        // Docker 29 leaves out the images without a name by itself. Before it, docker lists them, unless it is told.
+        let ids = try await lines(["image", "ls", "--quiet", "--no-trunc", "--filter=dangling=false"])
+        // An image with two names is listed twice.
+        var seen: Set<String> = []
+        let answers = try await Self.decode([ImageAnswer].self, from: inspect("image", ids.filter { seen.insert($0).inserted }))
+        return answers.map { Docker.Image($0) }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
+    }
+
+    func image(_ image: String) async throws(Docker.Error) -> Docker.Image {
+        let answers = try await Self.decode([ImageAnswer].self, from: run(["image", "inspect", "--", image]))
+        guard let answer = answers.first else { throw .notFound("No such image: \(image)") }
+        return Docker.Image(answer)
+    }
+
+    func pull(_ image: String) async throws(Docker.Error) {
+        _ = try await run(["image", "pull", "--quiet", "--", image], timeout: settings.longTimeout)
+    }
+
+    func push(_ image: String) async throws(Docker.Error) {
+        _ = try await run(["image", "push", "--quiet", "--", image], timeout: settings.longTimeout)
+    }
+
+    func tag(_ image: String, as name: String) async throws(Docker.Error) {
+        _ = try await run(["image", "tag", "--", image, name])
+    }
+
+    func removeImage(_ image: String, force: Bool) async throws(Docker.Error) {
+        _ = try await run(["image", "rm"] + (force ? ["--force"] : []) + ["--", image])
+    }
+
     // MARK: Running docker
 
     func run(

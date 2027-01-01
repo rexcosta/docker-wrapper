@@ -25,8 +25,14 @@ import Testing
         try await client.remove("web")                                        // 1
         _ = try await client.execute(["true"], in: "web")                     // 1
         _ = try await client.logs(of: "web")                                  // 1
+        _ = try? await client.images()                                        // list 1, inspect 1
+        _ = try? await client.image("busybox")                                // 1
+        try await client.pull("busybox")                                      // 2
+        try await client.push("busybox")                                      // 2
+        try await client.tag("busybox", as: "app")                            // 1
+        try await client.removeImage("app")                                   // 1
         _ = try await client.run(["volume", "ls"])                            // 1
-        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1])
+        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1])
     }
 
     @Test func aCallHasItsOwnTimeLimitOrTheOneOfTheSettings() async throws {
