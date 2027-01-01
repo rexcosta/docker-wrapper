@@ -23,6 +23,23 @@ extension Docker {
         func containers(includingStopped: Bool) async throws(Error) -> [Container]
         /// Throws `notFound` when there is no such container.
         func container(_ container: String) async throws(Error) -> Container
+        /// Makes a container and starts it, as `docker run --detach` does, and gives its ID. An image that isn't there
+        /// is pulled first, so it may take up to the settings' `longTimeout`, 10 minutes by default.
+        ///
+        /// It returns when the container has started, which is before the program in it is ready. A container that can't
+        /// be started, such as when its port is taken, is removed again. `docker run` would leave it, and the next try
+        /// would find its name taken.
+        @discardableResult
+        func launch(_ container: NewContainer) async throws(Error) -> String
+        func start(_ container: String) async throws(Error)
+        /// Asks the container to stop. Docker ends it when it still runs 10 seconds later, or after another time that the
+        /// container was made with. So this may take up to the settings' `longTimeout`, 10 minutes by default.
+        func stop(_ container: String) async throws(Error)
+        /// Stops the container, as `stop` does, and starts it.
+        func restart(_ container: String) async throws(Error)
+        /// Removes a container with the files in it. Its volumes stay. One that runs throws `inUse`, unless `force`
+        /// ends it first. With `force`, one that is already gone is no error.
+        func remove(_ container: String, force: Bool) async throws(Error)
 
         /// Runs any other docker command, and gives what it printed. When docker fails, it throws, as the other calls do.
         ///
@@ -34,12 +51,17 @@ extension Docker {
     }
 }
 
-// The short forms: no input, and the settings' timeout. A requirement can't have default arguments,
+// The short forms: no force, no input, and the settings' timeout. A requirement can't have default arguments,
 // and an extension method with a requirement's full signature would become its default implementation, and call itself.
 extension Docker.Client {
     /// The containers that run or are paused, the newest first.
     public func containers() async throws(Docker.Error) -> [Docker.Container] {
         try await containers(includingStopped: false)
+    }
+
+    /// Removes a container that doesn't run, with the files in it. Its volumes stay.
+    public func remove(_ container: String) async throws(Docker.Error) {
+        try await remove(container, force: false)
     }
 
     /// Runs any other docker command, without input.

@@ -52,6 +52,38 @@ struct DockerCommandLine: Docker.Client {
         return Docker.Container(answer)
     }
 
+    @discardableResult
+    func launch(_ container: Docker.NewContainer) async throws(Docker.Error) -> String {
+        // In two steps, and not with `docker run`: it leaves a container that it couldn't start.
+        guard let id = try await lines(["container", "create"] + container.arguments, timeout: settings.longTimeout).last else {
+            throw .failed("docker gave no ID for the container")
+        }
+        do {
+            _ = try await run(["container", "start", "--", id], timeout: settings.longTimeout)
+        } catch {
+            // In a task of its own, because this one can be cancelled. The volumes without a name are the container's own.
+            await Task { _ = try? await run(["container", "rm", "--force", "--volumes", "--", id]) }.value
+            throw error
+        }
+        return id
+    }
+
+    func start(_ container: String) async throws(Docker.Error) {
+        _ = try await run(["container", "start", "--", container])
+    }
+
+    func stop(_ container: String) async throws(Docker.Error) {
+        _ = try await run(["container", "stop", "--", container], timeout: settings.longTimeout)
+    }
+
+    func restart(_ container: String) async throws(Docker.Error) {
+        _ = try await run(["container", "restart", "--", container], timeout: settings.longTimeout)
+    }
+
+    func remove(_ container: String, force: Bool) async throws(Docker.Error) {
+        _ = try await run(["container", "rm"] + (force ? ["--force"] : []) + ["--", container])
+    }
+
     // MARK: Running docker
 
     func run(
