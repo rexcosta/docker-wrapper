@@ -150,13 +150,13 @@ A method added to the protocol later will come with a default that throws `Docke
 Add the package to your `Package.swift`:
 
 ```swift
-dependencies: [.package(url: "https://github.com/rexcosta/docker-wrapper", branch: "main")],
+dependencies: [.package(url: "https://github.com/rexcosta/docker-wrapper", from: "1.0.0")],
 targets: [
     .target(name: "YourTarget", dependencies: [.product(name: "DockerClient", package: "docker-wrapper")]),
 ]
 ```
 
-The package has no tagged version yet, so this follows `main`. When a version is tagged, use `from: "<version>"` in place of `branch: "main"`.
+`from: "1.0.0"` takes the newest `1.x` version. To follow `main` instead, use `branch: "main"`.
 
 In an Xcode project, use **File > Add Package Dependencies…** and enter the same address.
 
