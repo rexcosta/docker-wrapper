@@ -48,6 +48,9 @@ extension Docker {
         func execute(
             _ command: [String], in container: String, input: Data, timeout: TimeInterval?
         ) async throws(Error) -> Execution
+        /// The newest lines that a container printed, up to `limit`, the oldest of them first. A `limit` of `Int.max`
+        /// reads every line, and 0 or less none.
+        func logs(of container: String, limit: Int) async throws(Error) -> [LogLine]
 
         /// Runs any other docker command, and gives what it printed. When docker fails, it throws, as the other calls do.
         ///
@@ -59,7 +62,7 @@ extension Docker {
     }
 }
 
-// The short forms: no force, no input, and the settings' timeout. A requirement can't have default arguments,
+// The short forms: no force, 100 lines, no input, and the settings' timeout. A requirement can't have default arguments,
 // and an extension method with a requirement's full signature would become its default implementation, and call itself.
 extension Docker.Client {
     /// The containers that run or are paused, the newest first.
@@ -87,6 +90,11 @@ extension Docker.Client {
         _ command: [String], in container: String, timeout: TimeInterval
     ) async throws(Docker.Error) -> Docker.Execution {
         try await execute(command, in: container, input: Data(), timeout: timeout)
+    }
+
+    /// The 100 newest lines that a container printed, the oldest of them first.
+    public func logs(of container: String) async throws(Docker.Error) -> [Docker.LogLine] {
+        try await logs(of: container, limit: 100)
     }
 
     /// Runs any other docker command, without input.

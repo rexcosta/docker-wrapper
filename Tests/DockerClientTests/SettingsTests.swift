@@ -24,8 +24,9 @@ import Testing
         try await client.restart("web")                                       // 2
         try await client.remove("web")                                        // 1
         _ = try await client.execute(["true"], in: "web")                     // 1
+        _ = try await client.logs(of: "web")                                  // 1
         _ = try await client.run(["volume", "ls"])                            // 1
-        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1])
+        #expect(runner.calls.map(\.timeout) == [1, 1, 1, 1, 2, 2, 1, 2, 2, 1, 1, 1, 1])
     }
 
     @Test func aCallHasItsOwnTimeLimitOrTheOneOfTheSettings() async throws {

@@ -50,3 +50,56 @@ import Testing
         #expect(runner.calls.isEmpty)
     }
 }
+
+@Suite struct LogsTests {
+    private func lines(_ output: String, _ errors: String = "") -> [Docker.LogLine] {
+        Docker.LogLine.list(output: Data(output.utf8), errors: Data(errors.utf8))
+    }
+
+    /// Recorded from Docker 29.10.
+    @Test func bothOutputsComeBackInOrder() {
+        let output = """
+            2026-12-31T19:43:25.495031294Z one
+            2026-12-31T19:43:25.495047764Z three
+            2026-12-31T19:43:25.495051174Z\u{20}
+            2026-12-31T19:43:25.495052204Z   indented
+            2026-12-31T19:43:25.512053744Z last without newline
+            """
+        let read = lines(output, "2026-12-31T19:43:25.495040000Z two\n")
+        #expect(read.map(\.text) == ["one", "two", "three", "", "  indented", "last without newline"])
+        #expect(read.map(\.source) == [.output, .errors, .output, .output, .output, .output])
+        #expect(read.first?.date == Date(seconds: 1_798_746_205, plus: 0.495031294))
+        #expect(lines("").isEmpty)
+    }
+
+    @Test func aClockThatIsSetBackDoesntMixUpAnOutput() {
+        let output = "2026-12-31T19:00:09.000000000Z a\n2026-12-31T19:00:01.000000000Z b\n2026-12-31T19:00:02.000000000Z c\n"
+        #expect(lines(output, "2026-12-31T19:00:05.000000000Z x\n").map(\.text) == ["x", "a", "b", "c"])
+    }
+
+    @Test func aLineWithATimeInItKeepsIt() {
+        let stamp = "2026-12-31T19:43:25.495031294Z"
+        #expect(lines("\(stamp) copied \(stamp) here\n").map(\.text) == ["copied \(stamp) here"])
+    }
+
+    /// Docker writes the time of the line before each part, and here, the parts end inside a character.
+    @Test func thePartsOfALongLineArePutTogether() {
+        let text = [UInt8](String(repeating: "aé€", count: 7000).utf8), stamp = [UInt8]("2026-12-31T19:43:25.495031294Z ".utf8)
+        var printed: [UInt8] = []
+        for start in stride(from: 0, to: text.count, by: 16_384) { printed += stamp + text[start..<min(start + 16_384, text.count)] }
+        let read = Docker.LogLine.list(output: Data(printed + [UInt8(ascii: "\n")]), errors: Data(printed + [UInt8(ascii: "\n")]))
+        #expect(read.map(\.text) == Array(repeating: String(decoding: text, as: UTF8.self), count: 2))
+        #expect(read.map(\.source) == [.output, .errors])
+    }
+
+    @Test func aTerminalsLineEndGoesAndTheRestStays() {
+        #expect(lines("2026-12-31T19:43:27.741366324Z \u{1B}[1mone\u{1B}[0m\r\n2026-12-31T19:43:27.741407034Z 10%\r20%\r\n").map(\.text) == ["\u{1B}[1mone\u{1B}[0m", "10%\r20%"])
+    }
+
+    @Test func theLimitGoesToDocker() async throws {
+        let runner = StubRunner()
+        _ = try await runner.client.logs(of: "web")
+        for limit in [7, 0, -3, .max] { _ = try await runner.client.logs(of: "web", limit: limit) }
+        #expect(runner.calls.map(\.arguments) == ["100", "7", "0", "0", "all"].map { ["container", "logs", "--timestamps", "--tail=\($0)", "--", "web"] })
+    }
+}

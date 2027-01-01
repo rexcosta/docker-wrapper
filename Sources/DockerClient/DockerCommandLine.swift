@@ -96,6 +96,14 @@ struct DockerCommandLine: Docker.Client {
         return Docker.Execution(exitCode: Int(result.exitCode), output: result.stdout, errors: result.errors)
     }
 
+    func logs(of container: String, limit: Int) async throws(Docker.Error) -> [Docker.LogLine] {
+        // For docker, a negative number is every line.
+        let tail = limit == .max ? "all" : "\(max(limit, 0))"
+        let result = try await attempt(["container", "logs", "--timestamps", "--tail=\(tail)", "--", container])
+        guard result.exitCode == 0 else { throw Self.error(for: result) }
+        return Docker.LogLine.list(output: result.stdout, errors: result.stderr)
+    }
+
     // MARK: Running docker
 
     func run(
