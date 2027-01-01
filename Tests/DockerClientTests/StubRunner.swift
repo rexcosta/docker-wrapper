@@ -53,6 +53,13 @@ extension CommandResult {
     }
 }
 
+extension Date {
+    /// A time since 1970, with its fraction apart: together, they have more digits than fit into one number.
+    init(seconds: TimeInterval, plus fraction: TimeInterval = 0) {
+        self = Date(timeIntervalSince1970: seconds).addingTimeInterval(fraction)
+    }
+}
+
 /// A folder that is deleted with this object.
 final class TemporaryFolder: Sendable {
     let url: URL

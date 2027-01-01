@@ -145,6 +145,13 @@ import Testing
         #expect(underlying as? Docker.CommandFailure == Docker.CommandFailure(exitCode: 3, errors: errors))
     }
 
+    @Test(arguments: [(CommandError.timedOut as any Error, Docker.Error.timedOut), (CancellationError(), .cancelled)])
+    func aTimeoutOrACancelledTaskBecomesItsError(thrown: any Error, expected: Docker.Error) async {
+        let runner = StubRunner()
+        runner.answer = { throw thrown }
+        await #expect(throws: expected) { try await runner.client.containers() }
+    }
+
     @Test func anAnswerThatIsNoJSONHasTheErrorUnderneath() async throws {
         let runner = StubRunner()
         runner.answer = { .printed("no JSON") }

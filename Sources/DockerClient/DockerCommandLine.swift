@@ -36,6 +36,22 @@ struct DockerCommandLine: Docker.Client {
         try await Docker.Engine(Self.decode(EngineAnswer.self, from: run(["version", "--format", "{{json .Server}}"])))
     }
 
+    // MARK: Containers
+
+    func containers(includingStopped: Bool) async throws(Docker.Error) -> [Docker.Container] {
+        // Only the IDs come from `ls`: its other columns are for people. There, the label "a" with the value "1,b=2" looks
+        // the same as two labels.
+        let all = includingStopped ? ["--all"] : []
+        let ids = try await lines(["container", "ls", "--quiet", "--no-trunc"] + all)
+        return try await Self.decode([ContainerAnswer].self, from: inspect("container", ids)).map { Docker.Container($0) }
+    }
+
+    func container(_ container: String) async throws(Docker.Error) -> Docker.Container {
+        let answers = try await Self.decode([ContainerAnswer].self, from: run(["container", "inspect", "--", container]))
+        guard let answer = answers.first else { throw .notFound("No such container: \(container)") }
+        return Docker.Container(answer)
+    }
+
     // MARK: Running docker
 
     func run(
@@ -64,6 +80,25 @@ struct DockerCommandLine: Docker.Client {
         } catch {
             throw .failed(error.localizedDescription, underlying: error)
         }
+    }
+
+    /// The lines that a command printed, such as IDs.
+    private func lines(_ arguments: [String], timeout: TimeInterval? = nil) async throws(Docker.Error) -> [String] {
+        let output = try await run(arguments, input: Data(), timeout: timeout, at: nil)
+        return String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// All about these containers or images, as JSON. One that was removed since it was listed is left out.
+    private func inspect(_ kind: String, _ ids: [String]) async throws(Docker.Error) -> Data {
+        // Without an ID, `inspect` is an error.
+        guard !ids.isEmpty else { return Data("[]".utf8) }
+        let result = try await attempt([kind, "inspect", "--"] + ids)
+        let errors = result.errors.split(whereSeparator: \.isNewline)
+        // docker prints what it found, fails, and has a line for each one that is gone.
+        guard result.exitCode == 0 || !errors.isEmpty && errors.allSatisfy({ $0.contains("No such \(kind)") }) else {
+            throw Self.error(for: result)
+        }
+        return result.stdout
     }
 
     private static func decode<Answer: Decodable>(_ type: Answer.Type, from json: Data) throws(Docker.Error) -> Answer {

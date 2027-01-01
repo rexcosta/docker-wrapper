@@ -12,12 +12,17 @@ public enum Docker {
 
 extension Docker {
     // Inside `extension Docker`, `Error` is `Docker.Error`.
-    /// What can be done with docker.
+    /// What can be done with containers. Each is given by its name or by its ID.
     public protocol Client: Sendable {
         /// Whether docker is on this Mac. Looks at the disk only: the engine can still be off, which `engine` tells.
         var isInstalled: Bool { get }
         /// The engine that docker talks to. Throws `engineNotRunning` when none answers.
         func engine() async throws(Error) -> Engine
+
+        /// The containers, the newest first: the ones that run or are paused and, with `includingStopped`, all of them.
+        func containers(includingStopped: Bool) async throws(Error) -> [Container]
+        /// Throws `notFound` when there is no such container.
+        func container(_ container: String) async throws(Error) -> Container
 
         /// Runs any other docker command, and gives what it printed. When docker fails, it throws, as the other calls do.
         ///
@@ -32,6 +37,11 @@ extension Docker {
 // The short forms: no input, and the settings' timeout. A requirement can't have default arguments,
 // and an extension method with a requirement's full signature would become its default implementation, and call itself.
 extension Docker.Client {
+    /// The containers that run or are paused, the newest first.
+    public func containers() async throws(Docker.Error) -> [Docker.Container] {
+        try await containers(includingStopped: false)
+    }
+
     /// Runs any other docker command, without input.
     public func run(_ arguments: [String]) async throws(Docker.Error) -> Data {
         try await run(arguments, input: Data(), timeout: nil, at: nil)

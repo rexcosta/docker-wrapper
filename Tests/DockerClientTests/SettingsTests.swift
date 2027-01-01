@@ -39,6 +39,14 @@ import Testing
         #expect(try #require(client.runner as? ProcessRunner).usesTerminal == usesTerminal)
     }
 
+    @Test func aMacWithoutDockerHasNone() async {
+        let runner = StubRunner()
+        let client = DockerCommandLine(runner: runner, locateDocker: { nil })
+        #expect(!client.isInstalled)
+        await #expect(throws: Docker.Error.dockerMissing) { try await client.containers() }
+        #expect(runner.calls.isEmpty)
+    }
+
     @Test func aChosenDockerCountsAsSoonAsItIsThere() async throws {
         let folder = try TemporaryFolder()
         let client = Docker.client(settings: Docker.Settings(executable: folder.url.appending(path: "docker")))
